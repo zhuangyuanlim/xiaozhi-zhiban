@@ -96,27 +96,28 @@ int main(void)
 
     int bpp = vinfo.bits_per_pixel;
     int bytespp = bpp / 8;
-    int x, y;
-    for (y = 0; y < vinfo.yres; y++) {
-        for (x = 0; x < vinfo.xres; x++) {
-            long loc = (x + vinfo.xoffset) * bytespp + (y + vinfo.yoffset) * finfo.line_length;
-            if (loc + bytespp > (long)screensize) {
-                fprintf(stderr, "越界: x=%d y=%d loc=%ld size=%zu\n", x, y, loc, screensize);
-                continue;
-            }
-            if (bpp == 16) {
-                *(unsigned short *)(fbp + loc) = 0xF800; /* RGB565 红 */
-            } else if (bpp == 32) {
-                *(unsigned int *)(fbp + loc) = 0x00FF0000;
-            } else {
-                *(unsigned int *)(fbp + loc) = 0xFFFFFFFF;
+    /* 三色循环，每 3 秒换色，持续约 30 秒，便于远程观察画面是否变化/被覆盖 */
+    unsigned short colors[3] = {0xF800, 0x07E0, 0x001F}; /* 红 绿 蓝 (RGB565) */
+    int round;
+    for (round = 0; round < 10; round++) {
+        unsigned short c = colors[round % 3];
+        int x, y;
+        for (y = 0; y < vinfo.yres; y++) {
+            for (x = 0; x < vinfo.xres; x++) {
+                long loc = (x + vinfo.xoffset) * bytespp + (y + vinfo.yoffset) * finfo.line_length;
+                if (loc + bytespp > (long)screensize)
+                    continue;
+                if (bpp == 16) {
+                    *(unsigned short *)(fbp + loc) = c;
+                } else if (bpp == 32) {
+                    unsigned int c32 = (c == 0xF800) ? 0x00FF0000 : (c == 0x07E0) ? 0x0000FF00 : 0x000000FF;
+                    *(unsigned int *)(fbp + loc) = c32;
+                }
             }
         }
+        fprintf(stderr, "第%d轮: 颜色0x%04x 绘制完成\n", round + 1, c);
+        sleep(3);
     }
-    fprintf(stderr, "绘制完成, 保持5秒\n");
-
-    /* 保持 5 秒，观察画面是否被 launcher 覆盖 */
-    sleep(5);
 
     munmap(fbp, screensize);
     close(fd);
