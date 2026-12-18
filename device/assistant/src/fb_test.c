@@ -79,7 +79,12 @@ int main(void)
         close(info_fd);
     }
 
-    size_t screensize = vinfo.yres * finfo.line_length;
+    /* 用 smem_len 作为 mmap 大小（比 yres*line_length 更准确，兼容双缓冲） */
+    size_t screensize = finfo.smem_len;
+    if (screensize == 0)
+        screensize = (size_t)vinfo.yres * finfo.line_length;
+
+    fprintf(stderr, "mmap size=%zu\n", screensize);
     unsigned char *fbp = (unsigned char *)mmap(0, screensize, PROT_READ | PROT_WRITE,
                                                 MAP_SHARED, fd, 0);
     if (fbp == MAP_FAILED) {
@@ -87,27 +92,28 @@ int main(void)
         close(fd);
         return 1;
     }
+    fprintf(stderr, "mmap ok, fbp=%p\n", (void *)fbp);
 
     int bpp = vinfo.bits_per_pixel;
+    int bytespp = bpp / 8;
     int x, y;
     for (y = 0; y < vinfo.yres; y++) {
         for (x = 0; x < vinfo.xres; x++) {
-            long loc = (x + vinfo.xoffset) * (bpp / 8) + (y + vinfo.yoffset) * finfo.line_length;
+            long loc = (x + vinfo.xoffset) * bytespp + (y + vinfo.yoffset) * finfo.line_length;
+            if (loc + bytespp > (long)screensize) {
+                fprintf(stderr, "越界: x=%d y=%d loc=%ld size=%zu\n", x, y, loc, screensize);
+                continue;
+            }
             if (bpp == 16) {
-                /* RGB565: 红色 = 0xF800 */
-                unsigned short *p = (unsigned short *)(fbp + loc);
-                *p = 0xF800;
+                *(unsigned short *)(fbp + loc) = 0xF800; /* RGB565 红 */
             } else if (bpp == 32) {
-                /* 假设 ARGB/XRGB8888: 红色 = 0x00FF0000 或 0xFFFF0000 */
-                unsigned int *p = (unsigned int *)(fbp + loc);
-                *p = 0x00FF0000;
+                *(unsigned int *)(fbp + loc) = 0x00FF0000;
             } else {
-                /* 其他 bpp 退化为写白色 */
-                unsigned int *p = (unsigned int *)(fbp + loc);
-                *p = 0xFFFFFFFF;
+                *(unsigned int *)(fbp + loc) = 0xFFFFFFFF;
             }
         }
     }
+    fprintf(stderr, "绘制完成, 保持5秒\n");
 
     /* 保持 5 秒，观察画面是否被 launcher 覆盖 */
     sleep(5);
