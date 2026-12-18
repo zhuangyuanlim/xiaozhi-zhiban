@@ -60,6 +60,7 @@
 #include "mcp_handler.h"
 #include "api_server.h"
 #include "app_context.h"
+#include "clock_screen.h"
 
 /* 解决某些工具链缺少 __nan 链接符号的问题 */
 int __isnan(double x) { return x != x; }
@@ -209,6 +210,12 @@ static void sair_subtitle_clear(void)
     send_async_msg("launcher", buf);
     g_last_bcast_ms = get_time_ms();
     g_last_end_evt_ms = g_last_bcast_ms;
+}
+
+/* ---- 时钟屏：把 static 的 sair_subtitle_push 包装成非 static 供 clock_screen 使用 ---- */
+static void clock_pusher_wrap(const char *text)
+{
+    sair_subtitle_push(text);
 }
 
 static void subtitle_set(int type, const char *text)
@@ -2721,6 +2728,9 @@ int main(int argc, char *argv[])
 
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
 
+    /* 注册时钟屏字幕推送回调（把 sair 的字幕通道注入 clock_screen 模块） */
+    clock_screen_set_pusher(clock_pusher_wrap);
+
     check_single_instance();
 
     if (wait_for_network(300) != 0)
@@ -3176,6 +3186,12 @@ int main(int argc, char *argv[])
 
         /* 字幕打字机推进 + 自动清屏 */
         subtitle_typing_tick();
+
+        /* 待机时钟屏：空闲态定时推送「时间+日期+天气」（开关 .clock_screen_enable） */
+        {
+            xiaozhi_state_t _cs = state_machine_get_state(&app->sm);
+            clock_screen_tick(_cs == kStateIdle);
+        }
 
         /* 每日动画占位维护(60s 节流, 配置变化时生效) */
         boot_push_tick();
