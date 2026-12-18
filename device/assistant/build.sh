@@ -182,3 +182,14 @@ mkdir -p "$PREBUILT_DIR"
 cp "$BUILD_DIR/sair" "$PREBUILT_DIR/sair"
 cp "$BUILD_DIR/version.h" "$PREBUILT_DIR/version.h"
 echo "Copied to: $PREBUILT_DIR/sair"
+
+# ==== 独立工具：fb_test（framebuffer 可行性验证，不链接项目库） ====
+echo "Building fb_test (framebuffer 可行性验证)"
+$CC $COMMON_CFLAGS -c "$PROJECT_DIR/src/fb_test.c" -o "$BUILD_DIR/fb_test.o"
+$CC --sysroot=$SYSROOT -mcpu=cortex-a5 -mfloat-abi=soft -no-pie \
+    "$BUILD_DIR/fb_test.o" -o "$BUILD_DIR/fb_test"
+if command -v $STRIP &> /dev/null; then
+    $STRIP --strip-unneeded "$BUILD_DIR/fb_test"
+fi
+cp "$BUILD_DIR/fb_test" "$PREBUILT_DIR/fb_test"
+echo "Built: $PREBUILT_DIR/fb_test"
