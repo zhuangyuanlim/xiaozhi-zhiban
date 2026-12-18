@@ -1,0 +1,117 @@
+/*
+ * fb_test.c — 最小 framebuffer 可行性验证程序
+ *
+ * 目的：验证在智伴1X (OWL, Linux 3.10) 上，普通进程能否打开并写入 /dev/fb0，
+ *      以及写入后画面是否会被原厂 launcher 立即覆盖。
+ *
+ * 行为：
+ *   1. 打开 /dev/fb0，读取分辨率/bpp/格式
+ *   2. 把这些信息写到 /var/upgrade/.fb_info（供远程通过 /api/files/download 读取）
+ *   3. mmap fb0，把整屏涂成红色，持续 5 秒
+ *   4. 退出
+ *
+ * 编译：随 sair 一起交叉编译（加入 build.sh），部署后手动执行一次即可。
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <linux/fb.h>
+
+int main(void)
+{
+    const char *dev = "/dev/fb0";
+    int fd = open(dev, O_RDWR);
+    if (fd < 0) {
+        /* 若 fb0 不存在，尝试列出可能的 fb 设备名 */
+        char alt[64];
+        snprintf(alt, sizeof(alt), "open %s failed errno=%d", dev, errno);
+        int info_fd = open("/var/upgrade/.fb_info", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (info_fd >= 0) {
+            write(info_fd, alt, strlen(alt));
+            close(info_fd);
+        }
+        return 1;
+    }
+
+    struct fb_var_screeninfo vinfo;
+    struct fb_fix_screeninfo finfo;
+    if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) < 0) {
+        perror("FBIOGET_VSCREENINFO");
+        close(fd);
+        return 1;
+    }
+    if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) < 0) {
+        perror("FBIOGET_FSCREENINFO");
+        close(fd);
+        return 1;
+    }
+
+    /* 写规格到文件，供远程读取 */
+    char info[512];
+    int n = snprintf(info, sizeof(info),
+        "dev=%s\n"
+        "res=%dx%d\n"
+        "bpp=%d\n"
+        "red=%d/%d/%d\n"
+        "green=%d/%d/%d\n"
+        "blue=%d/%d/%d\n"
+        "transp=%d/%d/%d\n"
+        "smem_len=%d\n"
+        "line_length=%d\n"
+        "visual=%d\n",
+        dev,
+        vinfo.xres, vinfo.yres,
+        vinfo.bits_per_pixel,
+        vinfo.red.offset, vinfo.red.length, vinfo.red.msb_right,
+        vinfo.green.offset, vinfo.green.length, vinfo.green.msb_right,
+        vinfo.blue.offset, vinfo.blue.length, vinfo.blue.msb_right,
+        vinfo.transp.offset, vinfo.transp.length, vinfo.transp.msb_right,
+        finfo.smem_len, finfo.line_length, finfo.visual);
+    int info_fd = open("/var/upgrade/.fb_info", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (info_fd >= 0) {
+        write(info_fd, info, n);
+        close(info_fd);
+    }
+
+    size_t screensize = vinfo.yres * finfo.line_length;
+    unsigned char *fbp = (unsigned char *)mmap(0, screensize, PROT_READ | PROT_WRITE,
+                                                MAP_SHARED, fd, 0);
+    if (fbp == MAP_FAILED) {
+        perror("mmap");
+        close(fd);
+        return 1;
+    }
+
+    int bpp = vinfo.bits_per_pixel;
+    int x, y;
+    for (y = 0; y < vinfo.yres; y++) {
+        for (x = 0; x < vinfo.xres; x++) {
+            long loc = (x + vinfo.xoffset) * (bpp / 8) + (y + vinfo.yoffset) * finfo.line_length;
+            if (bpp == 16) {
+                /* RGB565: 红色 = 0xF800 */
+                unsigned short *p = (unsigned short *)(fbp + loc);
+                *p = 0xF800;
+            } else if (bpp == 32) {
+                /* 假设 ARGB/XRGB8888: 红色 = 0x00FF0000 或 0xFFFF0000 */
+                unsigned int *p = (unsigned int *)(fbp + loc);
+                *p = 0x00FF0000;
+            } else {
+                /* 其他 bpp 退化为写白色 */
+                unsigned int *p = (unsigned int *)(fbp + loc);
+                *p = 0xFFFFFFFF;
+            }
+        }
+    }
+
+    /* 保持 5 秒，观察画面是否被 launcher 覆盖 */
+    sleep(5);
+
+    munmap(fbp, screensize);
+    close(fd);
+    return 0;
+}
